@@ -2,7 +2,18 @@
 
 Watch videos together in sync, with video calls and chat.
 
-No app code yet. This is the starting layout.
+So far this is an empty room page: a movie area and a people area.
+
+## Run it
+
+You need Node.js 22.12 or newer.
+
+```bash
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173 in your browser.
 
 ## Who owns what
 
