@@ -183,6 +183,11 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
       io.to(roomId).emit('queue', queueIn(roomId))
     })
 
+    socket.on('startCountdown', () => {
+      const { roomId, person } = socket.data
+      if (roomId && person?.isHost) io.to(roomId).emit('countdown')
+    })
+
     socket.on('makeHost', (personId) => {
       const { roomId, person } = socket.data
       if (roomId && person?.isHost) setHost(roomId, personId)

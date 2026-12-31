@@ -66,6 +66,12 @@
   display: none;
 }
 
+.movie > .countdown {
+  color: var(--accent);
+  font-size: 48px;
+  font-weight: 700;
+}
+
 .movie .youtube,
 .movie video {
   flex: 1;
