@@ -138,6 +138,100 @@ test('the film pauses when the last person leaves', async () => {
   assert.ok(position >= 60 && position < 62)
 })
 
+/** A room with a host (Ana) and a guest (Ben), and the last people list each has heard. */
+async function hostAndGuest() {
+  const [host, guest] = [browser(), browser()]
+  const { roomId, hostKey } = await host.emitWithAck('createRoom')
+  const both = Promise.all([untilPeople(host, 2), untilPeople(guest, 2)])
+  await host.emitWithAck('joinRoom', { roomId, name: 'Ana', hostKey })
+  await guest.emitWithAck('joinRoom', { roomId, name: 'Ben' })
+  await both
+  return { host, guest, roomId, hostKey }
+}
+const untilHost = (b: Socket<ServerToBrowser, BrowserToServer>, name: string) =>
+  new Promise<void>((done) => b.on('people', (people) => people.filter((p) => p.isHost).map((p) => p.name).join() === name && done()))
+const film = 'https://example.com/film.mp4'
+
+test('the host can hand over, and the old key stops working', async () => {
+  const { host, guest, roomId, hostKey } = await hostAndGuest()
+  guest.emit('makeHost', guest.id!)
+  guest.emit('takeOver')
+  assert.ok((await guest.emitWithAck('setVideo', film)).error, 'a guest cannot make themselves host')
+
+  const newKey = new Promise<string>((done) => guest.once('hostKey', done))
+  const changed = untilHost(host, 'Ben')
+  host.emit('makeHost', guest.id!)
+  await changed
+  assert.ok((await host.emitWithAck('setVideo', film)).error)
+  assert.deepEqual(await guest.emitWithAck('setVideo', film), {})
+
+  const [oldHost, newHost] = [browser(), browser()]
+  const seen = untilPeople(newHost, 4)
+  await oldHost.emitWithAck('joinRoom', { roomId, name: 'Old key', hostKey })
+  await newHost.emitWithAck('joinRoom', { roomId, name: 'New key', hostKey: await newKey })
+  assert.deepEqual((await seen).filter((p) => p.isHost).map((p) => p.name), ['Ben', 'New key'])
+})
+
+test('someone can take over only after the host has left', async () => {
+  const { host, guest } = await hostAndGuest()
+  const alone = untilPeople(guest, 1)
+  host.close()
+  await alone
+  const became = untilHost(guest, 'Ben')
+  guest.emit('takeOver')
+  await became
+  assert.deepEqual(await guest.emitWithAck('setVideo', film), {})
+})
+
+test('a removed person is out for good, and everyone else stays', async () => {
+  const { host, guest, roomId, hostKey } = await hostAndGuest()
+  const third = browser()
+  const three = untilPeople(host, 3)
+  await third.emitWithAck('joinRoom', { roomId, name: 'Cy' })
+  await three
+  await host.emitWithAck('setVideo', film)
+
+  guest.emit('removePerson', host.id!)
+  host.emit('removePerson', host.id!)
+  let leaked = false
+  guest.on('roomMoved', () => (leaked = true))
+  const removed = new Promise<void>((done) => guest.once('removed', done))
+  const moved = new Promise<string>((done) => third.once('roomMoved', done))
+  const left = untilPeople(third, 2)
+  host.emit('removePerson', guest.id!)
+  await removed
+  assert.deepEqual((await left).map((p) => p.name), ['Ana', 'Cy'])
+  assert.match((await guest.emitWithAck('joinRoom', { roomId, name: 'Ben' })).error!, /link is wrong/)
+  assert.equal(leaked, false)
+
+  // The host still controls the moved room, its key still works, and the film is still there.
+  const newId = await moved
+  const paused = nextVideo(third)
+  host.emit('setPlayback', { playing: false, position: 5 })
+  assert.equal((await paused)?.position, 5)
+  const back = browser()
+  const video = nextVideo(back)
+  const hosts = untilPeople(back, 3)
+  await back.emitWithAck('joinRoom', { roomId: newId, name: 'Ana again', hostKey })
+  assert.equal((await video)?.link, film)
+  assert.equal((await hosts).filter((p) => p.isHost).length, 2)
+})
+
+test('nobody can touch people in another room', async () => {
+  const [one, two] = [await hostAndGuest(), await hostAndGuest()]
+  let removed = false
+  two.guest.on('removed', () => (removed = true))
+  one.host.emit('removePerson', two.guest.id!)
+  one.host.emit('makeHost', two.guest.id!)
+  for (const bad of [null, {}, 5]) {
+    ;(one.host as unknown as Socket).emit('removePerson', bad)
+    ;(one.host as unknown as Socket).emit('makeHost', bad)
+  }
+  assert.deepEqual(await one.host.emitWithAck('setVideo', film), {})
+  assert.ok((await two.guest.emitWithAck('setVideo', film)).error)
+  assert.equal(removed, false)
+})
+
 test('rooms made before the video player still open', () => {
   const old = new DatabaseSync(':memory:')
   old.exec('CREATE TABLE rooms (id TEXT PRIMARY KEY, host_key TEXT NOT NULL, last_used INTEGER NOT NULL) STRICT')

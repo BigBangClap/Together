@@ -38,6 +38,13 @@ button {
   cursor: pointer;
 }
 
+button.quiet {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--text);
+  font-weight: 400;
+}
+
 button:hover {
   filter: brightness(1.1);
 }
