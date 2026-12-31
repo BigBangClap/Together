@@ -6,6 +6,7 @@ export function filePlayer(video: HTMLVideoElement): Player {
       playing: video.paused ? false : video.seeking || video.readyState < video.HAVE_FUTURE_DATA ? null : true,
       position: video.readyState >= video.HAVE_METADATA ? video.currentTime : null,
       duration: video.duration || 0,
+      ended: video.ended,
     }),
     // A refusal shows up as "not playing" in the next reading.
     play: () => void video.play().catch(() => {}),
@@ -60,6 +61,7 @@ function youTubePlayer(yt: YT.Player): Player {
         // Skipping in a video that hasn't started would start it, so report no position until then.
         position: state === YT.PlayerState.UNSTARTED || state === YT.PlayerState.CUED ? null : yt.getCurrentTime(),
         duration: yt.getDuration(),
+        ended: state === YT.PlayerState.ENDED,
       }
     },
     play: () => yt.playVideo(),

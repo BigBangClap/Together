@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
 import { Server } from 'socket.io'
 import { io as connect, type Socket } from 'socket.io-client'
-import type { BrowserToServer, Playback, ServerToBrowser } from '../shared/messages.ts'
+import type { BrowserToServer, Playback, QueueItem, ServerToBrowser } from '../shared/messages.ts'
 import type { Person } from '../shared/person.ts'
 import { addRooms } from './rooms.ts'
 
@@ -215,6 +215,62 @@ test('a removed person is out for good, and everyone else stays', async () => {
   await back.emitWithAck('joinRoom', { roomId: newId, name: 'Ana again', hostKey })
   assert.equal((await video)?.link, film)
   assert.equal((await hosts).filter((p) => p.isHost).length, 2)
+})
+
+const untilQueue = (b: Socket<ServerToBrowser, BrowserToServer>, titles: string) =>
+  new Promise<QueueItem[]>((done) => b.on('queue', (queue) => queue.map((item) => item.title).join() === titles && done(queue)))
+
+test('anyone can add to the queue, only the host can use it, and the next video follows', async () => {
+  const { host, guest } = await hostAndGuest()
+  const link = (name: string) => `https://example.com/${name}.mp4`
+  assert.ok((await guest.emitWithAck('addToQueue', 'https://example.com/')).error)
+  assert.ok((await browser().emitWithAck('addToQueue', film)).error, 'not in a room')
+  const all = untilQueue(guest, 'a b.mp4,b.mp4,c.mp4')
+  await guest.emitWithAck('addToQueue', link('a%20b'))
+  await host.emitWithAck('addToQueue', link('b'))
+  await guest.emitWithAck('addToQueue', link('c'))
+  const [first, second] = await all
+  assert.deepEqual([first.addedBy, second.addedBy], ['Ben', 'Ana'])
+
+  // None of these may change anything.
+  guest.emit('playFromQueue', first.id)
+  guest.emit('removeFromQueue', first.id)
+  guest.emit('videoEnded', film)
+  for (const bad of [null, {}, 'x', 1.5, 999999]) {
+    ;(host as unknown as Socket).emit('playFromQueue', bad)
+    ;(host as unknown as Socket).emit('removeFromQueue', bad)
+  }
+  await host.emitWithAck('setVideo', film)
+
+  const afterRemove = untilQueue(guest, 'a b.mp4,c.mp4')
+  host.emit('removeFromQueue', second.id)
+  await afterRemove
+
+  const next = nextVideo(guest)
+  host.emit('videoEnded', film)
+  host.emit('videoEnded', film) // a second tab saying the same must not skip one
+  assert.deepEqual(await next, { link: link('a%20b'), playing: false, position: 0, autoplay: true })
+  const empty = untilQueue(guest, '')
+  const last = nextVideo(guest)
+  await host.emitWithAck('addToQueue', 'bad')
+  host.emit('playFromQueue', first.id + 2)
+  assert.equal((await last)?.link, link('c'))
+  await empty
+})
+
+test('the queue moves with the room and goes when the room ends', async () => {
+  const { host, guest } = await hostAndGuest()
+  await host.emitWithAck('addToQueue', film)
+  const moved = new Promise<string>((done) => host.once('roomMoved', done))
+  host.emit('removePerson', guest.id!)
+  const roomId = await moved
+  const late = browser()
+  const queue = untilQueue(late, 'film.mp4')
+  await late.emitWithAck('joinRoom', { roomId, name: 'Cy' })
+  await queue
+  db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM queue WHERE room_id = ?').get(roomId)!.n, 0)
+  assert.match((await host.emitWithAck('addToQueue', film)).error!, /ended/)
 })
 
 test('nobody can touch people in another room', async () => {

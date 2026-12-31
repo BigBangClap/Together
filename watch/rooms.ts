@@ -1,12 +1,15 @@
 import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { DefaultEventsMap, Server } from 'socket.io'
-import type { BrowserToServer, Playback, ServerToBrowser } from '../shared/messages.ts'
+import type { BrowserToServer, Playback, QueueItem, ServerToBrowser } from '../shared/messages.ts'
 import type { Person } from '../shared/person.ts'
+import { videoTitle } from './title.ts'
 import { parseVideo } from './video.ts'
 
 const MAX_PEOPLE = 8
 const MAX_NAME = 30
+const MAX_QUEUE = 50
+const BAD_LINK = 'Use a YouTube video link, or a link ending in .mp4 or .webm.'
 const DAY = 24 * 60 * 60 * 1000
 
 type SocketData = { roomId?: string; person?: Person }
@@ -26,6 +29,19 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
   ]) {
     if (!columns.includes(name)) db.exec(`ALTER TABLE rooms ADD COLUMN ${name} ${type}`)
   }
+  // The queue follows its room when the room's id changes, and goes when the room ends.
+  db.exec(`CREATE TABLE IF NOT EXISTS queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id TEXT NOT NULL REFERENCES rooms (id) ON UPDATE CASCADE ON DELETE CASCADE,
+    link TEXT NOT NULL,
+    title TEXT NOT NULL,
+    added_by TEXT NOT NULL
+  ) STRICT`)
+  const findQueue = db.prepare('SELECT id, link, title, added_by AS addedBy FROM queue WHERE room_id = ? ORDER BY id')
+  const queueUp = db.prepare('INSERT INTO queue (room_id, link, title, added_by) VALUES (?, ?, ?, ?)')
+  const unqueue = db.prepare('DELETE FROM queue WHERE id = ? AND room_id = ?')
+  const queueIn = (roomId: string) => findQueue.all(roomId) as unknown as QueueItem[]
+
   const insert = db.prepare('INSERT INTO rooms (id, host_key, last_used) VALUES (?, ?, ?)')
   const find = db.prepare('SELECT host_key FROM rooms WHERE id = ?')
   const findVideo = db.prepare('SELECT video, playing, position, changed_at FROM rooms WHERE id = ?')
@@ -66,6 +82,13 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
     return { link: row.video, playing: Boolean(row.playing), position: row.position + played }
   }
 
+  function playQueued(roomId: string, item: QueueItem) {
+    unqueue.run(item.id, roomId)
+    saveVideo.run(item.link, roomId)
+    io.to(roomId).emit('video', { link: item.link, playing: false, position: 0, autoplay: true })
+    io.to(roomId).emit('queue', queueIn(roomId))
+  }
+
   io.on('connection', (socket) => {
     // Anyone can send anything here, so check every value before using it.
     socket.on('createRoom', (reply) => {
@@ -98,6 +121,7 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
       reply({})
       io.to(roomId).emit('people', peopleIn(roomId))
       socket.emit('video', videoIn(roomId))
+      socket.emit('queue', queueIn(roomId))
     })
 
     socket.on('setVideo', (link, reply) => {
@@ -105,7 +129,7 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
       const { roomId, person } = socket.data
       if (!roomId || !person?.isHost) return reply({ error: 'Only the host can pick the video.' })
       if (typeof link !== 'string' || !parseVideo(link)) {
-        return reply({ error: 'Use a YouTube video link, or a link ending in .mp4 or .webm.' })
+        return reply({ error: BAD_LINK })
       }
       saveVideo.run(link, roomId)
       reply({})
@@ -120,6 +144,43 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
       savePlayback.run(playing ? 1 : 0, position, Date.now(), roomId)
       // Not back to the host: an old echo could undo their next click.
       socket.to(roomId).emit('video', videoIn(roomId))
+    })
+
+    socket.on('videoEnded', (link) => {
+      const { roomId, person } = socket.data
+      if (!roomId || !person?.isHost || videoIn(roomId)?.link !== link) return
+      const [next] = queueIn(roomId)
+      if (next) playQueued(roomId, next)
+    })
+
+    socket.on('addToQueue', async (link, reply) => {
+      if (typeof reply !== 'function') return
+      const video = typeof link === 'string' && parseVideo(link)
+      if (!video) return reply({ error: BAD_LINK })
+      if (!socket.data.roomId) return reply({ error: 'Join the room first.' })
+      const title = await videoTitle(video)
+
+      // The person may have left, or the room may have moved or ended, while we looked up the title.
+      const { roomId, person } = socket.data
+      if (!roomId || !person || !find.get(roomId)) return reply({ error: 'This room has ended.' })
+      if (queueIn(roomId).length >= MAX_QUEUE) return reply({ error: `The queue is full (${MAX_QUEUE} videos).` })
+      queueUp.run(roomId, link, title, person.name)
+      reply({})
+      io.to(roomId).emit('queue', queueIn(roomId))
+    })
+
+    socket.on('playFromQueue', (itemId) => {
+      const { roomId, person } = socket.data
+      if (!roomId || !person?.isHost) return
+      const item = queueIn(roomId).find(({ id }) => id === itemId)
+      if (item) playQueued(roomId, item)
+    })
+
+    socket.on('removeFromQueue', (itemId) => {
+      const { roomId, person } = socket.data
+      if (!roomId || !person?.isHost || !Number.isSafeInteger(itemId)) return
+      unqueue.run(itemId, roomId)
+      io.to(roomId).emit('queue', queueIn(roomId))
     })
 
     socket.on('makeHost', (personId) => {

@@ -4,9 +4,10 @@ import { createSync, type Reading } from './sync.ts'
 
 /** A pretend player with its own clock, so the tests run instantly. */
 function setup(isHost: boolean, duration = 600) {
-  const video: Reading = { playing: false, position: 0, duration }
+  const video: Reading = { playing: false, position: 0, duration, ended: false }
   const calls: string[] = []
   const sent: { playing: boolean; position: number }[] = []
+  let ends = 0
   let blocked = false
   const sync = createSync(
     {
@@ -25,7 +26,10 @@ function setup(isHost: boolean, duration = 600) {
       },
     },
     () => isHost,
-    (state) => sent.push(state),
+    (state, ended) => {
+      sent.push(state)
+      if (ended) ends++
+    },
   )
   let now = 0
   let stuck = false
@@ -34,6 +38,7 @@ function setup(isHost: boolean, duration = 600) {
       now += 250
       if (video.playing) video.position = Math.min(video.position! + 0.25, duration)
       if (video.position === duration) video.playing = false
+      video.ended = video.position === duration
       stuck = sync.tick(now)
     }
   }
@@ -42,6 +47,7 @@ function setup(isHost: boolean, duration = 600) {
     room: (playing: boolean, position: number) => sync.set({ playing, position }, now),
     block: () => (blocked = true),
     stuck: () => stuck,
+    ends: () => ends,
   }
 }
 const near = (actual: number | null, expected: number) => assert.ok(Math.abs(actual! - expected) <= 1, `${actual} is not near ${expected}`)
@@ -83,6 +89,16 @@ test("the host's play, skip and pause are each sent once", () => {
   assert.deepEqual(h.calls, [])
 })
 
+test('a host who presses play right away is heard, and pausing is not the same as ending', () => {
+  const h = setup(true)
+  h.video.playing = true
+  h.run(3)
+  h.video.playing = false
+  h.run(1)
+  assert.deepEqual(h.sent.map((s) => s.playing), [true, false])
+  assert.equal(h.ends(), 0)
+})
+
 test('a host who refreshes picks up where the room is without changing it', () => {
   for (const playing of [true, false]) {
     const h = setup(true)
@@ -117,6 +133,7 @@ test('nobody restarts the video when it ends', () => {
   h.video.playing = true
   h.run(15)
   assert.deepEqual(h.sent.at(-1), { playing: false, position: 10 })
+  assert.equal(h.ends(), 1)
   g.room(true, 0)
   g.run(15)
   assert.equal(g.video.position, 10)
