@@ -2,13 +2,17 @@ import type { Person } from './person.ts'
 
 export type JoinRequest = { roomId: string; name: string; hostKey?: string }
 
+/** What the room is watching. `position` is in seconds, at the moment the message was sent. */
+export type Playback = { link: string; playing: boolean; position: number }
+
 export type BrowserToServer = {
   createRoom: (reply: (room: { roomId: string; hostKey: string }) => void) => void
   joinRoom: (request: JoinRequest, reply: (result: { error?: string }) => void) => void
   setVideo: (link: string, reply: (result: { error?: string }) => void) => void
+  setPlayback: (state: { playing: boolean; position: number }) => void
 }
 
 export type ServerToBrowser = {
   people: (people: Person[]) => void
-  video: (link: string | null) => void
+  video: (video: Playback | null) => void
 }

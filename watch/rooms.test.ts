@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
 import { Server } from 'socket.io'
 import { io as connect, type Socket } from 'socket.io-client'
-import type { BrowserToServer, ServerToBrowser } from '../shared/messages.ts'
+import type { BrowserToServer, Playback, ServerToBrowser } from '../shared/messages.ts'
 import type { Person } from '../shared/person.ts'
 import { addRooms } from './rooms.ts'
 
@@ -29,6 +29,8 @@ after(() => {
 
 const untilPeople = (b: Socket<ServerToBrowser, BrowserToServer>, count: number) =>
   new Promise<Person[]>((done) => b.on('people', (people) => people.length === count && done(people)))
+
+const nextVideo = (b: Socket<ServerToBrowser, BrowserToServer>) => new Promise<Playback | null>((done) => b.once('video', done))
 
 test('only the person with the host key is host, and leaving updates the list', async () => {
   const [host, guest] = [browser(), browser()]
@@ -70,7 +72,6 @@ test('a room ends after a day without anyone joining', async () => {
 
 test('only the host picks the video, and people who join later get it', async () => {
   const [host, guest, late] = [browser(), browser(), browser()]
-  const nextVideo = (b: typeof host) => new Promise<string | null>((done) => b.once('video', done))
   const { roomId, hostKey } = await host.emitWithAck('createRoom')
   const film = 'https://example.com/film.mp4'
   assert.ok((await host.emitWithAck('setVideo', film)).error, 'not in a room yet')
@@ -86,11 +87,55 @@ test('only the host picks the video, and people who join later get it', async ()
 
   const shown = nextVideo(guest)
   assert.deepEqual(await host.emitWithAck('setVideo', film), {})
-  assert.equal(await shown, film)
+  assert.deepEqual(await shown, { link: film, playing: false, position: 0 })
 
   const lateVideo = nextVideo(late)
   await late.emitWithAck('joinRoom', { roomId, name: 'Cy' })
-  assert.equal(await lateVideo, film)
+  assert.equal((await lateVideo)?.link, film)
+})
+
+test('only the host can play, pause and skip, and the server keeps the time', async () => {
+  const [host, guest, late] = [browser(), browser(), browser()]
+  const { roomId, hostKey } = await host.emitWithAck('createRoom')
+  await host.emitWithAck('joinRoom', { roomId, name: 'Ana', hostKey })
+  await guest.emitWithAck('joinRoom', { roomId, name: 'Ben' })
+  const picked = new Promise<void>((done) => guest.on('video', (video) => video && done()))
+  await host.emitWithAck('setVideo', 'https://example.com/film.mp4')
+  await picked
+
+  const heard: Playback[] = []
+  guest.on('video', (video) => video && heard.push(video))
+  guest.emit('setPlayback', { playing: true, position: 99 })
+  const raw = host as unknown as Socket
+  for (const bad of [undefined, null, {}, { playing: 1, position: 5 }, { playing: true, position: -1 }, { playing: true, position: '5' }, { playing: true, position: NaN }]) {
+    raw.emit('setPlayback', bad)
+  }
+  const started = nextVideo(guest)
+  host.emit('setPlayback', { playing: true, position: 60 })
+  await started
+  assert.deepEqual(heard.map((v) => [v.playing, Math.round(v.position)]), [[true, 60]])
+
+  await new Promise((done) => setTimeout(done, 300))
+  const lateVideo = nextVideo(late)
+  await late.emitWithAck('joinRoom', { roomId, name: 'Cy' })
+  const { position } = (await lateVideo)!
+  assert.ok(position >= 60.29 && position < 62, `late joiner got ${position}`)
+})
+
+test('the film pauses when the last person leaves', async () => {
+  const [host, watcher] = [browser(), browser()]
+  const { roomId, hostKey } = await host.emitWithAck('createRoom')
+  await host.emitWithAck('joinRoom', { roomId, name: 'Ana', hostKey })
+  await host.emitWithAck('setVideo', 'https://example.com/film.mp4')
+  host.emit('setPlayback', { playing: true, position: 60 })
+  await host.emitWithAck('setVideo', '') // refused, but proves the message before it arrived
+  host.close()
+  await new Promise((done) => setTimeout(done, 100))
+  const video = nextVideo(watcher)
+  await watcher.emitWithAck('joinRoom', { roomId, name: 'Ben' })
+  const { playing, position } = (await video)!
+  assert.equal(playing, false)
+  assert.ok(position >= 60 && position < 62)
 })
 
 test('rooms made before the video player still open', () => {
