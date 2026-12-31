@@ -6,9 +6,10 @@ import { socket } from '../shared/socket.ts'
 import { InviteBar } from './InviteBar.tsx'
 import { MovieArea, type RoomVideo } from './MovieArea.tsx'
 
-export function Room({ roomId }: { roomId: string }) {
+export function Room({ roomId: firstRoomId }: { roomId: string }) {
+  const [roomId, setRoomId] = useState(firstRoomId)
   const [name, setName] = useState(localStorage.getItem('name') ?? '')
-  const [status, setStatus] = useState<'out' | 'joining' | 'in'>('out')
+  const [status, setStatus] = useState<'out' | 'joining' | 'in' | 'removed'>('out')
   const [online, setOnline] = useState(true)
   const [error, setError] = useState('')
   const [people, setPeople] = useState<Person[]>([])
@@ -39,6 +40,26 @@ export function Room({ roomId }: { roomId: string }) {
     }
   }, [])
 
+  useEffect(() => {
+    const keepKey = (key: string) => localStorage.setItem(`host:${roomId}`, key)
+    const move = (newId: string) => {
+      const key = localStorage.getItem(`host:${roomId}`)
+      if (key) localStorage.setItem(`host:${newId}`, key)
+      localStorage.removeItem(`host:${roomId}`)
+      history.replaceState(null, '', `/room/${newId}`)
+      setRoomId(newId)
+    }
+    const removed = () => setStatus('removed')
+    socket.on('hostKey', keepKey)
+    socket.on('roomMoved', move)
+    socket.on('removed', removed)
+    return () => {
+      socket.off('hostKey', keepKey)
+      socket.off('roomMoved', move)
+      socket.off('removed', removed)
+    }
+  }, [roomId])
+
   // The server forgets us when the connection drops, so join again when it comes back.
   useEffect(() => {
     if (status !== 'in') return
@@ -53,7 +74,17 @@ export function Room({ roomId }: { roomId: string }) {
       socket.off('connect', back)
       socket.off('disconnect', lost)
     }
-  }, [status])
+  }, [status, roomId])
+
+  if (status === 'removed') {
+    return (
+      <main className="card">
+        <h1>You left the room</h1>
+        <p role="alert">The host removed you from this room.</p>
+        <a href="/">Start a new room</a>
+      </main>
+    )
+  }
 
   if (status !== 'in') {
     return (
@@ -70,11 +101,12 @@ export function Room({ roomId }: { roomId: string }) {
     )
   }
 
+  const isHost = people.some((person) => person.id === socket.id && person.isHost)
   return (
     <main className="room">
-      <InviteBar online={online} />
-      <MovieArea video={video} isHost={people.some((person) => person.id === socket.id && person.isHost)} />
-      <PeopleArea people={people} />
+      <InviteBar key={roomId} online={online} />
+      <MovieArea video={video} isHost={isHost} hostHere={people.some((person) => person.isHost)} />
+      <PeopleArea people={people} isHost={isHost} />
     </main>
   )
 }

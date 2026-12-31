@@ -10,10 +10,16 @@ export type RoomVideo = Playback & { at: number }
 
 type Props = { video: RoomVideo; isHost: boolean }
 
-export function MovieArea({ video, isHost }: { video: RoomVideo | null; isHost: boolean }) {
+export function MovieArea({ video, isHost, hostHere }: { video: RoomVideo | null; isHost: boolean; hostHere: boolean }) {
   return (
     <section className="movie" aria-label="Movie">
-      {isHost ? <PickVideo /> : video && <p className="note">The host controls play, pause and skip.</p>}
+      {isHost && <PickVideo />}
+      {!isHost && hostHere && video && <p className="note">The host controls play, pause and skip.</p>}
+      {!hostHere && (
+        <p className="note">
+          The host isn't here. <button onClick={() => socket.emit('takeOver')}>Become host</button>
+        </p>
+      )}
       {video ? <VideoPlayer key={video.link} video={video} isHost={isHost} /> : <p>{isHost ? 'Paste a link to start' : 'Waiting for the host to pick a video'}</p>}
     </section>
   )

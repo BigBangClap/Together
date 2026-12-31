@@ -37,6 +37,28 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
   const peopleIn = (roomId: string) =>
     [...(io.sockets.adapter.rooms.get(roomId) ?? [])].map((id) => io.sockets.sockets.get(id)!.data.person!)
 
+  const changeHostKey = db.prepare('UPDATE rooms SET host_key = ? WHERE id = ?')
+  const changeId = db.prepare('UPDATE rooms SET id = ? WHERE id = ?')
+
+  /** Finds a person by the id the browser sent, but only in the given room. */
+  function socketIn(roomId: string, personId: string) {
+    const found = io.sockets.sockets.get(personId)
+    return found?.data.roomId === roomId ? found : undefined
+  }
+
+  /** Makes one person the only host. The old host's key stops working. */
+  function setHost(roomId: string, personId: string) {
+    const target = socketIn(roomId, personId)
+    if (!target) return
+    const key = secret()
+    changeHostKey.run(key, roomId)
+    for (const person of peopleIn(roomId)) person.isHost = person.id === personId
+    target.emit('hostKey', key)
+    io.to(roomId).emit('people', peopleIn(roomId))
+    // The old host's last click may have been refused, so put everyone back in step.
+    io.to(roomId).emit('video', videoIn(roomId))
+  }
+
   function videoIn(roomId: string): Playback | null {
     const row = findVideo.get(roomId) as { video: string | null; playing: number; position: number; changed_at: number } | undefined
     if (!row?.video) return null
@@ -98,6 +120,38 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
       savePlayback.run(playing ? 1 : 0, position, Date.now(), roomId)
       // Not back to the host: an old echo could undo their next click.
       socket.to(roomId).emit('video', videoIn(roomId))
+    })
+
+    socket.on('makeHost', (personId) => {
+      const { roomId, person } = socket.data
+      if (roomId && person?.isHost) setHost(roomId, personId)
+    })
+
+    socket.on('takeOver', () => {
+      const { roomId } = socket.data
+      if (roomId && !peopleIn(roomId).some((person) => person.isHost)) setHost(roomId, socket.id)
+    })
+
+    socket.on('removePerson', (personId) => {
+      const { roomId, person } = socket.data
+      if (!roomId || !person?.isHost || personId === socket.id) return
+      const target = socketIn(roomId, personId)
+      if (!target) return
+      target.leave(roomId)
+      target.data = {}
+      target.emit('removed')
+
+      // Without accounts, only a new link keeps a removed person out.
+      const newId = secret()
+      changeId.run(newId, roomId)
+      for (const { id } of peopleIn(roomId)) {
+        const other = io.sockets.sockets.get(id)!
+        other.leave(roomId)
+        other.join(newId)
+        other.data.roomId = newId
+      }
+      io.to(newId).emit('roomMoved', newId)
+      io.to(newId).emit('people', peopleIn(newId))
     })
 
     socket.on('disconnect', () => {
