@@ -2,11 +2,11 @@
 
 Watch videos together in sync, with video calls and chat.
 
-So far this is an empty room page: a movie area and a people area.
+So far you can start a room, share its link and see who is in it. There is no video or call yet.
 
 ## Run it
 
-You need Node.js 22.12 or newer.
+You need Node.js 22.18 or newer.
 
 ```bash
 npm install
@@ -14,6 +14,12 @@ npm run dev
 ```
 
 Then open http://localhost:5173 in your browser.
+
+To try being a second person, open the invite link in a private window. For now the link works only on your own computer.
+
+Changes to the page show up by themselves. After changing the server (`shared/server.ts` or `watch/rooms.ts`), stop it with Ctrl+C and run `npm run dev` again.
+
+Run the checks with `npm test` and `npm run build`.
 
 ## Who owns what
 

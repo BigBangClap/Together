@@ -1,15 +1,12 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { PeopleArea } from '../people/PeopleArea'
-import { MovieArea } from '../watch/MovieArea'
+import { Home } from '../watch/Home.tsx'
+import { Room } from '../watch/Room.tsx'
 import './theme.css'
 import './room.css'
 
+const roomId = location.pathname.match(/^\/room\/([\w-]+)$/)?.[1]
+
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <main className="room">
-      <MovieArea />
-      <PeopleArea />
-    </main>
-  </StrictMode>,
+  <StrictMode>{roomId ? <Room roomId={roomId} /> : <Home />}</StrictMode>,
 )
