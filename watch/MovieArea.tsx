@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import type { Playback, QueueItem } from '../shared/messages.ts'
 import { socket } from '../shared/socket.ts'
+import { Countdown } from './Countdown.tsx'
 import { filePlayer, openYouTube } from './players.ts'
 import { QueueList } from './QueueList.tsx'
 import { createSync, type Player } from './sync.ts'
@@ -15,13 +16,14 @@ export function MovieArea({ video, queue, isHost, hostHere }: { video: RoomVideo
   return (
     <section className="movie" aria-label="Movie">
       <PickVideo isHost={isHost} />
+      <Countdown />
       {!isHost && hostHere && video && <p className="note">The host controls play, pause and skip.</p>}
       {!hostHere && (
         <p className="note">
           The host isn't here. <button onClick={() => socket.emit('takeOver')}>Become host</button>
         </p>
       )}
-      {video ? <VideoPlayer key={video.link} video={video} isHost={isHost} /> : <p>{isHost ? 'Paste a link to start' : 'Waiting for the host to pick a video'}</p>}
+      {video ? <VideoPlayer key={video.link} video={video} isHost={isHost} /> : <p>{isHost ? 'Paste a link to start. For Netflix and similar, everyone opens it on their own, then you press Start countdown.' : 'Waiting for the host to pick a video'}</p>}
       <QueueList queue={queue} isHost={isHost} />
     </section>
   )
@@ -55,6 +57,11 @@ function PickVideo({ isHost }: { isHost: boolean }) {
       <button className={isHost ? 'quiet' : undefined} disabled={sending}>
         Add to queue
       </button>
+      {isHost && (
+        <button type="button" className="quiet" onClick={() => socket.emit('startCountdown')}>
+          Start countdown
+        </button>
+      )}
       <span role="alert">{error}</span>
     </form>
   )

@@ -258,6 +258,22 @@ test('anyone can add to the queue, only the host can use it, and the next video 
   await empty
 })
 
+test('only the host can start a countdown, and everyone in the room gets it', async () => {
+  const [{ host, guest }, other] = [await hostAndGuest(), await hostAndGuest()]
+  const heard: string[] = []
+  guest.on('countdown', () => heard.push('guest'))
+  host.on('countdown', () => heard.push('host'))
+  other.guest.on('countdown', () => heard.push('other room'))
+  guest.emit('startCountdown')
+  await guest.emitWithAck('addToQueue', 'bad')
+  assert.deepEqual(heard, [])
+  const both = Promise.all([host, guest].map((b) => new Promise<void>((done) => b.once('countdown', done))))
+  host.emit('startCountdown')
+  await both
+  await other.guest.emitWithAck('addToQueue', 'bad')
+  assert.deepEqual(heard.sort(), ['guest', 'host'])
+})
+
 test('the queue moves with the room and goes when the room ends', async () => {
   const { host, guest } = await hostAndGuest()
   await host.emitWithAck('addToQueue', film)

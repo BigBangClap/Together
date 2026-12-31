@@ -20,6 +20,8 @@ export type BrowserToServer = {
   addToQueue: (link: string, reply: (result: { error?: string }) => void) => void
   playFromQueue: (itemId: number) => void
   removeFromQueue: (itemId: number) => void
+  /** For Netflix and similar, where everyone presses play in their own app. */
+  startCountdown: () => void
   makeHost: (personId: string) => void
   /** Become host. Works only while the room has no host. */
   takeOver: () => void
@@ -30,6 +32,7 @@ export type ServerToBrowser = {
   people: (people: Person[]) => void
   video: (video: Playback | null) => void
   queue: (queue: QueueItem[]) => void
+  countdown: () => void
   /** You are now the host. Keep this key to stay host after a refresh. */
   hostKey: (key: string) => void
   /** The invite link changed because someone was removed. */
