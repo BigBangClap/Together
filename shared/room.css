@@ -2,6 +2,7 @@
 .room {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 16px;
   height: 100vh;
   padding: 16px;
@@ -25,4 +26,47 @@
 
 .room p {
   margin: 0;
+}
+
+.room > header {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 12px;
+  align-items: center;
+}
+
+.room > header input {
+  width: 380px;
+}
+
+.room ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.card {
+  display: grid;
+  gap: 16px;
+  width: 360px;
+  margin: 20vh auto 0;
+  padding: 32px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.card form {
+  display: grid;
+  gap: 12px;
+}
+
+.card h1,
+.card p {
+  margin: 0;
+}
+
+.card p:empty {
+  display: none;
 }
