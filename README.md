@@ -2,7 +2,7 @@
 
 Watch videos together in sync, with video calls and chat.
 
-So far you can start a room, share its link, see who is in it, and show everyone a YouTube, MP4 or WebM video. Playing is not in sync yet, and there are no calls.
+So far you can start a room, share its link, see who is in it, and watch a YouTube, MP4 or WebM video in sync, with the host in control. There are no calls yet.
 
 ## Run it
 

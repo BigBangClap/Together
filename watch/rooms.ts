@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { DefaultEventsMap, Server } from 'socket.io'
-import type { BrowserToServer, ServerToBrowser } from '../shared/messages.ts'
+import type { BrowserToServer, Playback, ServerToBrowser } from '../shared/messages.ts'
 import type { Person } from '../shared/person.ts'
 import { parseVideo } from './video.ts'
 
@@ -16,18 +16,33 @@ const secret = () => randomBytes(12).toString('base64url')
 
 export function addRooms(io: RoomServer, db: DatabaseSync) {
   db.exec('CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, host_key TEXT NOT NULL, last_used INTEGER NOT NULL) STRICT')
-  // Databases made before the video player don't have this column yet.
-  if (!db.prepare("SELECT 1 FROM pragma_table_info('rooms') WHERE name = 'video'").get()) {
-    db.exec('ALTER TABLE rooms ADD COLUMN video TEXT')
+  // Added after the first version, so an older database may not have them yet.
+  const columns = db.prepare("SELECT name FROM pragma_table_info('rooms')").all().map((column) => column.name)
+  for (const [name, type] of [
+    ['video', 'TEXT'],
+    ['playing', 'INTEGER NOT NULL DEFAULT 0'],
+    ['position', 'REAL NOT NULL DEFAULT 0'],
+    ['changed_at', 'INTEGER NOT NULL DEFAULT 0'],
+  ]) {
+    if (!columns.includes(name)) db.exec(`ALTER TABLE rooms ADD COLUMN ${name} ${type}`)
   }
   const insert = db.prepare('INSERT INTO rooms (id, host_key, last_used) VALUES (?, ?, ?)')
-  const find = db.prepare('SELECT host_key, video FROM rooms WHERE id = ?')
-  const saveVideo = db.prepare('UPDATE rooms SET video = ? WHERE id = ?')
+  const find = db.prepare('SELECT host_key FROM rooms WHERE id = ?')
+  const findVideo = db.prepare('SELECT video, playing, position, changed_at FROM rooms WHERE id = ?')
+  const saveVideo = db.prepare('UPDATE rooms SET video = ?, playing = 0, position = 0 WHERE id = ?')
+  const savePlayback = db.prepare('UPDATE rooms SET playing = ?, position = ?, changed_at = ? WHERE id = ?')
   const touch = db.prepare('UPDATE rooms SET last_used = ? WHERE id = ?')
   const expire = db.prepare('DELETE FROM rooms WHERE last_used < ?')
 
   const peopleIn = (roomId: string) =>
     [...(io.sockets.adapter.rooms.get(roomId) ?? [])].map((id) => io.sockets.sockets.get(id)!.data.person!)
+
+  function videoIn(roomId: string): Playback | null {
+    const row = findVideo.get(roomId) as { video: string | null; playing: number; position: number; changed_at: number } | undefined
+    if (!row?.video) return null
+    const played = row.playing ? (Date.now() - row.changed_at) / 1000 : 0
+    return { link: row.video, playing: Boolean(row.playing), position: row.position + played }
+  }
 
   io.on('connection', (socket) => {
     // Anyone can send anything here, so check every value before using it.
@@ -60,7 +75,7 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
       socket.join(roomId)
       reply({})
       io.to(roomId).emit('people', peopleIn(roomId))
-      socket.emit('video', room.video as string | null)
+      socket.emit('video', videoIn(roomId))
     })
 
     socket.on('setVideo', (link, reply) => {
@@ -72,12 +87,27 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
       }
       saveVideo.run(link, roomId)
       reply({})
-      io.to(roomId).emit('video', link)
+      io.to(roomId).emit('video', videoIn(roomId))
+    })
+
+    socket.on('setPlayback', (state) => {
+      const { roomId, person } = socket.data
+      const { playing, position } = state ?? {}
+      if (!roomId || !person?.isHost || !videoIn(roomId)) return
+      if (typeof playing !== 'boolean' || !Number.isFinite(position) || position < 0) return
+      savePlayback.run(playing ? 1 : 0, position, Date.now(), roomId)
+      // Not back to the host: an old echo could undo their next click.
+      socket.to(roomId).emit('video', videoIn(roomId))
     })
 
     socket.on('disconnect', () => {
       const { roomId } = socket.data
-      if (roomId) io.to(roomId).emit('people', peopleIn(roomId))
+      if (!roomId) return
+      const people = peopleIn(roomId)
+      io.to(roomId).emit('people', people)
+      // Don't let the film run on in an empty room.
+      const video = people.length === 0 && videoIn(roomId)
+      if (video) savePlayback.run(0, video.position, Date.now(), roomId)
     })
   })
 }

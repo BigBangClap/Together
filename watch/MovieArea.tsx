@@ -1,12 +1,20 @@
-import { useState, type SubmitEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
+import type { Playback } from '../shared/messages.ts'
 import { socket } from '../shared/socket.ts'
+import { filePlayer, openYouTube } from './players.ts'
+import { createSync, type Player } from './sync.ts'
 import { parseVideo } from './video.ts'
 
-export function MovieArea({ link, isHost }: { link: string | null; isHost: boolean }) {
+/** What the room is playing, and when (performance.now) this browser heard about it. */
+export type RoomVideo = Playback & { at: number }
+
+type Props = { video: RoomVideo; isHost: boolean }
+
+export function MovieArea({ video, isHost }: { video: RoomVideo | null; isHost: boolean }) {
   return (
     <section className="movie" aria-label="Movie">
-      {isHost && <PickVideo />}
-      {link ? <Player key={link} link={link} /> : <p>{isHost ? 'Paste a link to start' : 'Waiting for the host to pick a video'}</p>}
+      {isHost ? <PickVideo /> : video && <p className="note">The host controls play, pause and skip.</p>}
+      {video ? <VideoPlayer key={video.link} video={video} isHost={isHost} /> : <p>{isHost ? 'Paste a link to start' : 'Waiting for the host to pick a video'}</p>}
     </section>
   )
 }
@@ -33,20 +41,81 @@ function PickVideo() {
   )
 }
 
-function Player({ link }: { link: string }) {
-  const [failed, setFailed] = useState(false)
-  const video = parseVideo(link)
+function VideoPlayer({ video, isHost }: Props) {
+  const source = parseVideo(video.link)
+  if (source?.kind === 'youtube') return <YouTubeVideo id={source.id} video={video} isHost={isHost} />
+  if (source?.kind === 'file') return <FileVideo url={source.url} video={video} isHost={isHost} />
+  return <LoadError />
+}
 
-  if (video?.kind === 'youtube') {
-    return (
-      <iframe
-        title="YouTube video"
-        src={`https://www.youtube.com/embed/${video.id}`}
-        allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-        referrerPolicy="strict-origin-when-cross-origin"
-      />
-    )
-  }
-  if (!video || failed) return <p role="alert">This video did not load. The link may be wrong or private, or your browser can't play this file.</p>
-  return <video src={video.url} controls onError={() => setFailed(true)} />
+function FileVideo({ url, ...props }: Props & { url: string }) {
+  const [element, setElement] = useState<HTMLVideoElement | null>(null)
+  const [failed, setFailed] = useState(false)
+  const player = useMemo(() => element && filePlayer(element), [element])
+  const stuck = useSync(player, props)
+
+  if (failed) return <LoadError />
+  return (
+    <>
+      <StuckNote stuck={stuck} />
+      <video ref={setElement} src={url} controls controlsList="noplaybackrate" onError={() => setFailed(true)} />
+    </>
+  )
+}
+
+function YouTubeVideo({ id, ...props }: Props & { id: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [player, setPlayer] = useState<Player | null>(null)
+  const [failed, setFailed] = useState(false)
+  const stuck = useSync(player, props)
+
+  useEffect(() => {
+    const { position, playing, at } = props.video
+    const start = position + (playing ? (performance.now() - at) / 1000 : 0)
+    const close = openYouTube(box.current!, id, start, setPlayer, () => setFailed(true))
+    return () => {
+      setPlayer(null)
+      close()
+    }
+  }, [id])
+
+  if (failed) return <LoadError />
+  return (
+    <>
+      <StuckNote stuck={stuck} />
+      <div className="youtube" ref={box} />
+    </>
+  )
+}
+
+function useSync(player: Player | null, props: Props) {
+  const [stuck, setStuck] = useState(false)
+  const sync = useRef<ReturnType<typeof createSync>>(null)
+  const latest = useRef(props)
+  latest.current = props
+
+  useEffect(() => {
+    if (!player) return
+    const { video } = latest.current
+    sync.current = createSync(player, () => latest.current.isHost, (state) => socket.emit('setPlayback', state))
+    sync.current.set(video, video.at)
+    const timer = setInterval(() => setStuck(sync.current!.tick(performance.now())), 250)
+    return () => clearInterval(timer)
+  }, [player])
+
+  useEffect(() => sync.current?.set(props.video, props.video.at), [props.video])
+
+  return stuck
+}
+
+function StuckNote({ stuck }: { stuck: boolean }) {
+  return (
+    <p className="note" role="status">
+      {stuck && "The room is watching, but your video hasn't started. Press play on it."}
+    </p>
+  )
+}
+
+function LoadError() {
+  return <p role="alert">This video did not load. The link may be wrong or private, or your browser can't play this file.</p>
 }

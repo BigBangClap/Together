@@ -8,7 +8,7 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "jsx": "react-jsx",
-    "types": ["vite/client", "node"],
+    "types": ["vite/client", "node", "youtube"],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true
