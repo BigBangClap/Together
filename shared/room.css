@@ -18,6 +18,37 @@
   text-align: center;
 }
 
+.room > .movie {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.movie form {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+}
+
+.movie input {
+  flex: 1;
+  max-width: 480px;
+}
+
+.movie > p {
+  margin: auto;
+}
+
+.movie iframe,
+.movie video {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: black;
+}
+
 .room h2 {
   margin: 0 0 4px;
   color: var(--text);

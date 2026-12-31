@@ -11,6 +11,7 @@ export function Room({ roomId }: { roomId: string }) {
   const [online, setOnline] = useState(true)
   const [error, setError] = useState('')
   const [people, setPeople] = useState<Person[]>([])
+  const [link, setLink] = useState<string | null>(null)
 
   function join() {
     const hostKey = localStorage.getItem(`host:${roomId}`) ?? undefined
@@ -29,7 +30,11 @@ export function Room({ roomId }: { roomId: string }) {
 
   useEffect(() => {
     socket.on('people', setPeople)
-    return () => void socket.off('people', setPeople)
+    socket.on('video', setLink)
+    return () => {
+      socket.off('people', setPeople)
+      socket.off('video', setLink)
+    }
   }, [])
 
   // The server forgets us when the connection drops, so join again when it comes back.
@@ -66,7 +71,7 @@ export function Room({ roomId }: { roomId: string }) {
   return (
     <main className="room">
       <InviteBar online={online} />
-      <MovieArea />
+      <MovieArea link={link} isHost={people.some((person) => person.id === socket.id && person.isHost)} />
       <PeopleArea people={people} />
     </main>
   )
