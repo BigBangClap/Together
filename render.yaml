@@ -1,0 +1,13 @@
+# Settings for putting Together online with Render (render.com).
+# The free plan forgets its files when it sleeps or updates, so open rooms end then.
+services:
+  - type: web
+    name: together
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
