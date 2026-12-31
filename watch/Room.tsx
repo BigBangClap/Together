@@ -1,6 +1,6 @@
 import { useEffect, useState, type SubmitEvent } from 'react'
 import { PeopleArea } from '../people/PeopleArea.tsx'
-import type { Playback } from '../shared/messages.ts'
+import type { Playback, QueueItem } from '../shared/messages.ts'
 import type { Person } from '../shared/person.ts'
 import { socket } from '../shared/socket.ts'
 import { InviteBar } from './InviteBar.tsx'
@@ -14,6 +14,7 @@ export function Room({ roomId: firstRoomId }: { roomId: string }) {
   const [error, setError] = useState('')
   const [people, setPeople] = useState<Person[]>([])
   const [video, setVideo] = useState<RoomVideo | null>(null)
+  const [queue, setQueue] = useState<QueueItem[]>([])
 
   function join() {
     const hostKey = localStorage.getItem(`host:${roomId}`) ?? undefined
@@ -34,9 +35,11 @@ export function Room({ roomId: firstRoomId }: { roomId: string }) {
     const showVideo = (next: Playback | null) => setVideo(next && { ...next, at: performance.now() })
     socket.on('people', setPeople)
     socket.on('video', showVideo)
+    socket.on('queue', setQueue)
     return () => {
       socket.off('people', setPeople)
       socket.off('video', showVideo)
+      socket.off('queue', setQueue)
     }
   }, [])
 
@@ -105,7 +108,7 @@ export function Room({ roomId: firstRoomId }: { roomId: string }) {
   return (
     <main className="room">
       <InviteBar key={roomId} online={online} />
-      <MovieArea video={video} isHost={isHost} hostHere={people.some((person) => person.isHost)} />
+      <MovieArea video={video} queue={queue} isHost={isHost} hostHere={people.some((person) => person.isHost)} />
       <PeopleArea people={people} isHost={isHost} />
     </main>
   )

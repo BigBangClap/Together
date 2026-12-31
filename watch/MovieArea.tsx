@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
-import type { Playback } from '../shared/messages.ts'
+import type { Playback, QueueItem } from '../shared/messages.ts'
 import { socket } from '../shared/socket.ts'
 import { filePlayer, openYouTube } from './players.ts'
+import { QueueList } from './QueueList.tsx'
 import { createSync, type Player } from './sync.ts'
 import { parseVideo } from './video.ts'
 
@@ -10,10 +11,10 @@ export type RoomVideo = Playback & { at: number }
 
 type Props = { video: RoomVideo; isHost: boolean }
 
-export function MovieArea({ video, isHost, hostHere }: { video: RoomVideo | null; isHost: boolean; hostHere: boolean }) {
+export function MovieArea({ video, queue, isHost, hostHere }: { video: RoomVideo | null; queue: QueueItem[]; isHost: boolean; hostHere: boolean }) {
   return (
     <section className="movie" aria-label="Movie">
-      {isHost && <PickVideo />}
+      <PickVideo isHost={isHost} />
       {!isHost && hostHere && video && <p className="note">The host controls play, pause and skip.</p>}
       {!hostHere && (
         <p className="note">
@@ -21,17 +22,22 @@ export function MovieArea({ video, isHost, hostHere }: { video: RoomVideo | null
         </p>
       )}
       {video ? <VideoPlayer key={video.link} video={video} isHost={isHost} /> : <p>{isHost ? 'Paste a link to start' : 'Waiting for the host to pick a video'}</p>}
+      <QueueList queue={queue} isHost={isHost} />
     </section>
   )
 }
 
-function PickVideo() {
+function PickVideo({ isHost }: { isHost: boolean }) {
   const [link, setLink] = useState('')
   const [error, setError] = useState('')
+  const [sending, setSending] = useState(false)
 
   function submit(event: SubmitEvent) {
     event.preventDefault()
-    socket.emit('setVideo', link, (result) => {
+    const showNow = event.submitter?.getAttribute('value') === 'show'
+    setSending(true)
+    socket.emit(showNow ? 'setVideo' : 'addToQueue', link, (result) => {
+      setSending(false)
       setError(result.error ?? '')
       if (!result.error) setLink('')
     })
@@ -41,7 +47,14 @@ function PickVideo() {
     <form onSubmit={submit}>
       <label htmlFor="link">Video link</label>
       <input id="link" name="link" type="url" autoComplete="off" required placeholder="YouTube, or a link ending in .mp4 or .webm" value={link} onChange={(e) => setLink(e.target.value)} />
-      <button>Show video</button>
+      {isHost && (
+        <button value="show" disabled={sending}>
+          Show video
+        </button>
+      )}
+      <button className={isHost ? 'quiet' : undefined} disabled={sending}>
+        Add to queue
+      </button>
       <span role="alert">{error}</span>
     </form>
   )
@@ -102,14 +115,21 @@ function useSync(player: Player | null, props: Props) {
 
   useEffect(() => {
     if (!player) return
-    const { video } = latest.current
-    sync.current = createSync(player, () => latest.current.isHost, (state) => socket.emit('setPlayback', state))
-    sync.current.set(video, video.at)
+    sync.current = createSync(player, () => latest.current.isHost, (state, ended) => {
+      socket.emit('setPlayback', state)
+      if (ended) socket.emit('videoEnded', latest.current.video.link)
+    })
     const timer = setInterval(() => setStuck(sync.current!.tick(performance.now())), 250)
     return () => clearInterval(timer)
   }, [player])
 
-  useEffect(() => sync.current?.set(props.video, props.video.at), [props.video])
+  useEffect(() => {
+    if (!player) return
+    const { video, isHost } = latest.current
+    sync.current!.set(video, video.at)
+    // The host's browser starts the next video, and the room follows once it is really playing.
+    if (video.autoplay && isHost) player.play()
+  }, [player, props.video])
 
   return stuck
 }
