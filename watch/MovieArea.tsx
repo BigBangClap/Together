@@ -41,7 +41,8 @@ function PickVideo({ isHost }: { isHost: boolean }) {
     socket.emit(showNow ? 'setVideo' : 'addToQueue', link, (result) => {
       setSending(false)
       setError(result.error ?? '')
-      if (!result.error) setLink('')
+      // Keep a new link pasted while we waited.
+      if (!result.error) setLink((now) => (now === link ? '' : now))
     })
   }
 
@@ -84,7 +85,7 @@ function FileVideo({ url, ...props }: Props & { url: string }) {
   return (
     <>
       <StuckNote stuck={stuck} />
-      <video ref={setElement} src={url} controls controlsList="noplaybackrate" onError={() => setFailed(true)} />
+      <video ref={setElement} src={url} controls playsInline controlsList="noplaybackrate" onError={() => setFailed(true)} />
     </>
   )
 }
