@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { DefaultEventsMap, Server } from 'socket.io'
 import type { BrowserToServer, ServerToBrowser } from '../shared/messages.ts'
 import type { Person } from '../shared/person.ts'
+import { parseVideo } from './video.ts'
 
 const MAX_PEOPLE = 8
 const MAX_NAME = 30
@@ -15,8 +16,13 @@ const secret = () => randomBytes(12).toString('base64url')
 
 export function addRooms(io: RoomServer, db: DatabaseSync) {
   db.exec('CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, host_key TEXT NOT NULL, last_used INTEGER NOT NULL) STRICT')
-  const insert = db.prepare('INSERT INTO rooms VALUES (?, ?, ?)')
-  const find = db.prepare('SELECT host_key FROM rooms WHERE id = ?')
+  // Databases made before the video player don't have this column yet.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('rooms') WHERE name = 'video'").get()) {
+    db.exec('ALTER TABLE rooms ADD COLUMN video TEXT')
+  }
+  const insert = db.prepare('INSERT INTO rooms (id, host_key, last_used) VALUES (?, ?, ?)')
+  const find = db.prepare('SELECT host_key, video FROM rooms WHERE id = ?')
+  const saveVideo = db.prepare('UPDATE rooms SET video = ? WHERE id = ?')
   const touch = db.prepare('UPDATE rooms SET last_used = ? WHERE id = ?')
   const expire = db.prepare('DELETE FROM rooms WHERE last_used < ?')
 
@@ -54,6 +60,19 @@ export function addRooms(io: RoomServer, db: DatabaseSync) {
       socket.join(roomId)
       reply({})
       io.to(roomId).emit('people', peopleIn(roomId))
+      socket.emit('video', room.video as string | null)
+    })
+
+    socket.on('setVideo', (link, reply) => {
+      if (typeof reply !== 'function') return
+      const { roomId, person } = socket.data
+      if (!roomId || !person?.isHost) return reply({ error: 'Only the host can pick the video.' })
+      if (typeof link !== 'string' || !parseVideo(link)) {
+        return reply({ error: 'Use a YouTube video link, or a link ending in .mp4 or .webm.' })
+      }
+      saveVideo.run(link, roomId)
+      reply({})
+      io.to(roomId).emit('video', link)
     })
 
     socket.on('disconnect', () => {

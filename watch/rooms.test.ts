@@ -68,6 +68,41 @@ test('a room ends after a day without anyone joining', async () => {
   assert.match((await b.emitWithAck('joinRoom', { roomId, name: 'Ana' })).error!, /ended/)
 })
 
+test('only the host picks the video, and people who join later get it', async () => {
+  const [host, guest, late] = [browser(), browser(), browser()]
+  const nextVideo = (b: typeof host) => new Promise<string | null>((done) => b.once('video', done))
+  const { roomId, hostKey } = await host.emitWithAck('createRoom')
+  const film = 'https://example.com/film.mp4'
+  assert.ok((await host.emitWithAck('setVideo', film)).error, 'not in a room yet')
+
+  const empty = [nextVideo(host), nextVideo(guest)]
+  await host.emitWithAck('joinRoom', { roomId, name: 'Ana', hostKey })
+  await guest.emitWithAck('joinRoom', { roomId, name: 'Ben' })
+  assert.deepEqual(await Promise.all(empty), [null, null])
+
+  assert.match((await guest.emitWithAck('setVideo', film)).error!, /host/)
+  assert.ok((await host.emitWithAck('setVideo', 'https://example.com/')).error)
+  assert.ok((await (host as unknown as Socket).emitWithAck('setVideo', { bad: true })).error)
+
+  const shown = nextVideo(guest)
+  assert.deepEqual(await host.emitWithAck('setVideo', film), {})
+  assert.equal(await shown, film)
+
+  const lateVideo = nextVideo(late)
+  await late.emitWithAck('joinRoom', { roomId, name: 'Cy' })
+  assert.equal(await lateVideo, film)
+})
+
+test('rooms made before the video player still open', () => {
+  const old = new DatabaseSync(':memory:')
+  old.exec('CREATE TABLE rooms (id TEXT PRIMARY KEY, host_key TEXT NOT NULL, last_used INTEGER NOT NULL) STRICT')
+  old.exec("INSERT INTO rooms VALUES ('a', 'k', 1)")
+  const server = new Server()
+  addRooms(server, old)
+  addRooms(server, old)
+  assert.equal(old.prepare('SELECT video FROM rooms').get()!.video, null)
+})
+
 test('bad messages are refused and do not stop the server', async () => {
   const b = browser()
   const { roomId } = await b.emitWithAck('createRoom')
