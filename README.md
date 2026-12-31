@@ -15,11 +15,19 @@ npm run dev
 
 Then open http://localhost:5173 in your browser.
 
-To try being a second person, open the invite link in a private window. For now the link works only on your own computer.
+To try being a second person, open the invite link in a private window. While you run it this way, the link works only on your own computer.
 
 Changes to the page show up by themselves. After changing the server (`shared/server.ts` or `watch/rooms.ts`), stop it with Ctrl+C and run `npm run dev` again.
 
 Run the checks with `npm test` and `npm run build`.
+
+## Put it online
+
+`render.yaml` holds the settings for [Render](https://render.com). There, choose **New**, then **Blueprint**, and pick this repo.
+
+On the free plan the site sleeps after 15 minutes without visitors, and takes about a minute to wake up. Rooms end when it sleeps or updates.
+
+To try the online version on your own computer, run `npm run build` and then `npm start`.
 
 ## Who owns what
 

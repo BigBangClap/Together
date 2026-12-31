@@ -118,6 +118,7 @@
   display: grid;
   gap: 16px;
   width: 360px;
+  max-width: calc(100% - 32px);
   margin: 20vh auto 0;
   padding: 32px;
   border: 1px solid var(--border);
@@ -173,4 +174,38 @@
 .host-buttons button {
   padding: 6px 10px;
   font-size: 14px;
+}
+
+/* Phones and narrow windows: the movie on top at full width, people below, and the page scrolls. */
+@media (max-width: 950px) {
+  .room {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    height: auto;
+  }
+
+  .room > header {
+    flex-wrap: wrap;
+  }
+
+  .room > header input {
+    flex: 1;
+    width: 0;
+    min-width: 120px;
+  }
+
+  .room > .movie {
+    min-height: 240px;
+  }
+
+  .movie input {
+    flex-basis: 200px;
+  }
+
+  .movie .youtube,
+  .movie video {
+    flex: none;
+    height: min(56.25vw, 80vh);
+    min-height: 200px;
+  }
 }
